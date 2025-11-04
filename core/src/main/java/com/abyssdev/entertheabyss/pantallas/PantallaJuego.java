@@ -10,6 +10,8 @@ import com.abyssdev.entertheabyss.network.ClientThread;
 import com.abyssdev.entertheabyss.personajes.Boss;
 import com.abyssdev.entertheabyss.personajes.Enemigo;
 import com.abyssdev.entertheabyss.personajes.Jugador;
+import com.abyssdev.entertheabyss.personajes.Accion;
+import com.abyssdev.entertheabyss.personajes.Direccion;
 import com.abyssdev.entertheabyss.ui.Hud;
 import com.abyssdev.entertheabyss.ui.Sonidos;
 import com.badlogic.gdx.Game;
@@ -172,9 +174,10 @@ public class PantallaJuego extends Pantalla implements GameController {
         camara.update();
         salaActual.getRenderer().setView(camara);
 
-        if (salaActual.getEnemigos() == null || salaActual.getEnemigos().isEmpty()) {
-            salaActual.generarEnemigos();
-        }
+        // 🔹 NO generar enemigos en el cliente
+        // if (salaActual.getEnemigos() == null || salaActual.getEnemigos().isEmpty()) {
+        //     salaActual.generarEnemigos();
+        // }
     }
 
     private void centrarJugadorEnSala() {
@@ -244,8 +247,7 @@ public class PantallaJuego extends Pantalla implements GameController {
         salaActual.getRenderer().setView(camara);
         salaActual.getRenderer().render();
 
-        // ⚠️ IMPORTANTE: En el cliente, los enemigos se manejan por el servidor
-        // Solo los dibujamos, no actualizamos su lógica
+        // ⚠️ Los enemigos se manejan por el servidor, solo los dibujamos
         ArrayList<Enemigo> enemigos = salaActual.getEnemigos();
 
         // Verificar colisiones con enemigos (solo visual en cliente)
@@ -298,9 +300,12 @@ public class PantallaJuego extends Pantalla implements GameController {
 
         jugadorLocal.update(delta, salaActual.getColisiones());
 
-        // Si el jugador se movió, enviar posición al servidor
+        // 🔹 Si el jugador se movió, enviar posición Y animación al servidor
         if (antesX != jugadorLocal.getX() || antesY != jugadorLocal.getY()) {
-            clientThread.sendMessage("Move:" + jugadorLocal.getX() + ":" + jugadorLocal.getY());
+            String action = jugadorLocal.getAccionActual().name();
+            String direction = jugadorLocal.getDireccionActual().name();
+            clientThread.sendMessage("Move:" + jugadorLocal.getX() + ":" + jugadorLocal.getY() +
+                ":" + action + ":" + direction);
         }
 
         // Si el jugador atacó, notificar al servidor
@@ -466,14 +471,24 @@ public class PantallaJuego extends Pantalla implements GameController {
     @Override
     public void start() {
         System.out.println("🎮 ¡Juego iniciado!");
-        this.juegoIniciado = true;
 
-        // Crear el otro jugador
-        int otroJugador = (miNumeroJugador == 1) ? 2 : 1;
-        Jugador jugador2 = new Jugador();
-        jugador2.setX(jugadorLocal.getX() + 2);
-        jugador2.setY(jugadorLocal.getY());
-        jugadores.put(otroJugador, jugador2);
+        // ✅ SOLUCIÓN: Ejecutar en el thread de renderizado
+        final int otroJugador = (miNumeroJugador == 1) ? 2 : 1;
+
+        Gdx.app.postRunnable(new Runnable() {
+            @Override
+            public void run() {
+                juegoIniciado = true;
+
+                // Crear el otro jugador
+                Jugador jugador2 = new Jugador();
+                jugador2.setX(jugadorLocal.getX() + 2);
+                jugador2.setY(jugadorLocal.getY());
+                jugadores.put(otroJugador, jugador2);
+
+                System.out.println("✅ Jugador " + otroJugador + " creado correctamente");
+            }
+        });
     }
 
     @Override
@@ -488,22 +503,52 @@ public class PantallaJuego extends Pantalla implements GameController {
         }
     }
 
+    // 🔹 NUEVO: Actualizar animación del otro jugador
+    @Override
+    public void updatePlayerAnimation(int numPlayer, String action, String direction) {
+        if (numPlayer == miNumeroJugador) return;
+
+        Jugador jugador = jugadores.get(numPlayer);
+        if (jugador != null) {
+            try {
+                Accion accion = Accion.valueOf(action);
+                Direccion dir = Direccion.valueOf(direction);
+                jugador.setAccionActual(accion);
+                jugador.setDireccionActual(dir);
+            } catch (IllegalArgumentException e) {
+                System.err.println("⚠️ Animación inválida: " + action + ", " + direction);
+            }
+        }
+    }
+
     @Override
     public void updateEnemyDead(int enemyId) {
         System.out.println("💀 Enemigo " + enemyId + " eliminado");
-        ArrayList<Enemigo> enemigos = salaActual.getEnemigos();
-        if (enemigos != null && enemyId < enemigos.size()) {
-            enemigos.remove(enemyId);
-        }
+
+        Gdx.app.postRunnable(new Runnable() {
+            @Override
+            public void run() {
+                ArrayList<Enemigo> enemigos = salaActual.getEnemigos();
+                if (enemigos != null && enemyId >= 0 && enemyId < enemigos.size()) {
+                    enemigos.remove(enemyId);
+                }
+            }
+        });
     }
 
     @Override
     public void updateBossDead() {
         System.out.println("👑 Boss eliminado");
-        Boss boss = salaActual.getBoss();
-        if (boss != null) {
-            boss.setVida(0);
-        }
+
+        Gdx.app.postRunnable(new Runnable() {
+            @Override
+            public void run() {
+                Boss boss = salaActual.getBoss();
+                if (boss != null) {
+                    boss.setVida(0);
+                }
+            }
+        });
     }
 
     @Override
@@ -527,7 +572,14 @@ public class PantallaJuego extends Pantalla implements GameController {
     @Override
     public void updateRoomChange(String roomId) {
         System.out.println("🚪 Cambiando a sala: " + roomId);
-        cambiarSala(roomId);
+
+        final String finalRoomId = roomId;
+        Gdx.app.postRunnable(new Runnable() {
+            @Override
+            public void run() {
+                cambiarSala(finalRoomId);
+            }
+        });
     }
 
     @Override
@@ -539,20 +591,65 @@ public class PantallaJuego extends Pantalla implements GameController {
     @Override
     public void endGame(int winner) {
         System.out.println("🏆 Jugador " + winner + " ganó el juego");
-        Sonidos.detenerTodaMusica();
 
-        if (winner == miNumeroJugador) {
-            juego.setScreen(new PantallaWin(juego, batch));
-        } else {
-            juego.setScreen(new PantallaGameOver(juego, batch));
-        }
+        final int finalWinner = winner;
+        Gdx.app.postRunnable(new Runnable() {
+            @Override
+            public void run() {
+                Sonidos.detenerTodaMusica();
+
+                if (finalWinner == miNumeroJugador) {
+                    juego.setScreen(new PantallaWin(juego, batch));
+                } else {
+                    juego.setScreen(new PantallaGameOver(juego, batch));
+                }
+            }
+        });
     }
 
     @Override
     public void backToMenu() {
         System.out.println("🔙 Volviendo al menú");
-        clientThread.terminate();
-        juego.setScreen(new MenuInicio(juego, batch));
+
+        Gdx.app.postRunnable(new Runnable() {
+            @Override
+            public void run() {
+                clientThread.terminate();
+                juego.setScreen(new MenuInicio(juego, batch));
+            }
+        });
+    }
+
+    // 🔹 NUEVO: Sincronizar enemigos desde el servidor
+    @Override
+    public void syncEnemies(final String enemiesData) {
+        System.out.println("📍 Sincronizando enemigos: " + enemiesData);
+
+        Gdx.app.postRunnable(new Runnable() {
+            @Override
+            public void run() {
+                if (salaActual == null) return;
+
+                ArrayList<Enemigo> enemigos = new ArrayList<>();
+                String[] enemyPositions = enemiesData.split(";");
+
+                for (String pos : enemyPositions) {
+                    String[] coords = pos.split(",");
+                    if (coords.length == 2) {
+                        try {
+                            float x = Float.parseFloat(coords[0]);
+                            float y = Float.parseFloat(coords[1]);
+                            enemigos.add(new Enemigo(x, y, 3f, 2f, 10));
+                        } catch (NumberFormatException e) {
+                            System.err.println("⚠️ Error parseando posición enemigo: " + pos);
+                        }
+                    }
+                }
+
+                salaActual.setEnemigos(enemigos);
+                System.out.println("✅ " + enemigos.size() + " enemigos sincronizados");
+            }
+        });
     }
 
     // ========================================

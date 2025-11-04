@@ -29,7 +29,7 @@ public class ClientThread extends Thread {
     public void run() {
         System.out.println("🔄 Cliente escuchando mensajes del servidor...");
         do {
-            DatagramPacket packet = new DatagramPacket(new byte[1024], 1024);
+            DatagramPacket packet = new DatagramPacket(new byte[2048], 2048); // Aumentado para enemigos
             try {
                 socket.receive(packet);
                 processMessage(packet);
@@ -70,12 +70,16 @@ public class ClientThread extends Thread {
                 break;
 
             case "UpdatePosition":
-                // UpdatePosition:Player:numPlayer:x:y
+                // UpdatePosition:Player:numPlayer:x:y:action:direction
                 if(parts[1].equals("Player")) {
                     int numPlayer = Integer.parseInt(parts[2]);
                     float x = Float.parseFloat(parts[3]);
                     float y = Float.parseFloat(parts[4]);
+                    String action = parts.length > 5 ? parts[5] : "ESTATICO";
+                    String direction = parts.length > 6 ? parts[6] : "ABAJO";
+
                     this.gameController.updatePlayerPosition(numPlayer, x, y);
+                    this.gameController.updatePlayerAnimation(numPlayer, action, direction);
                 }
                 break;
 
@@ -128,6 +132,14 @@ public class ClientThread extends Thread {
 
             case "NotConnected":
                 System.out.println("⚠️ No estás conectado al servidor");
+                break;
+
+            case "SyncEnemies":
+                // SyncEnemies:x1,y1;x2,y2;x3,y3...
+                if(parts.length > 1) {
+                    String enemiesData = parts[1];
+                    this.gameController.syncEnemies(enemiesData);
+                }
                 break;
         }
     }

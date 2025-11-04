@@ -500,6 +500,23 @@ public class Jugador {
     public void moverIzquierda(boolean activo) { this.izquierda = activo; }
     public void moverDerecha(boolean activo) { this.derecha = activo; }
 
+
+    public Accion getAccionActual() {
+        return this.accionActual;
+    }
+
+    public void setAccionActual(Accion accion) {
+        this.accionActual = accion;
+    }
+
+    public Direccion getDireccionActual() {
+        return this.direccionActual;
+    }
+
+    public void setDireccionActual(Direccion direccion) {
+        this.direccionActual = direccion;
+    }
+
     public void recibirDanio(int danioBruto) {
         if (danioBruto <= 0) return;
 

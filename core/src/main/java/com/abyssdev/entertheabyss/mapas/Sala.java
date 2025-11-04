@@ -386,6 +386,10 @@ public class Sala {
     public void setBoss(Boss boss) { this.bossFinal = boss; }
     public boolean getBossGenerado() { return this.bossGenerado; }
 
+    public void setEnemigos(ArrayList<Enemigo> enemigos) {
+        this.enemigos = enemigos;
+    }
+
     public void dispose() {
         if (mapa != null) mapa.dispose();
         if (renderer != null) renderer.dispose();
