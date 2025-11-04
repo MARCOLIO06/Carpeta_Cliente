@@ -1,22 +1,15 @@
 package com.abyssdev.entertheabyss.interfaces;
 
 public interface GameController {
-    void isGoal(int direction);
-
     void connect(int numPlayer);
-
     void start();
-
-    //cambiar posicion jugador
-    void updatePadPosition(int numPlayer, int y);
-
-    //cambiar posicion enemigos
-    void updateBallPosition(int x, int y);
-
-    //cambiar cantidad de monedas
-    void updateScore(String score);
-
+    void updatePlayerPosition(int numPlayer, float x, float y);
+    void updateEnemyDead(int enemyId);
+    void updateBossDead();
+    void updateCoins(int numPlayer, int coins);
+    void updateHealth(int numPlayer, int health);
+    void updateRoomChange(String roomId);
+    void playerAttack(int numPlayer);
     void endGame(int winner);
-
     void backToMenu();
 }

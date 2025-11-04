@@ -54,4 +54,7 @@ public class Boss extends Enemigo {
         }
     }
 
+    public void setVida(int i) {
+        this.vida = i;
+    }
 }

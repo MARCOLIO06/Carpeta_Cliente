@@ -1,34 +1,41 @@
 package com.abyssdev.entertheabyss.pantallas;
 
+import com.abyssdev.entertheabyss.interfaces.GameController;
 import com.abyssdev.entertheabyss.mapas.Mapa;
 import com.abyssdev.entertheabyss.mapas.Sala;
 import com.abyssdev.entertheabyss.mapas.SpawnPoint;
 import com.abyssdev.entertheabyss.mapas.ZonaTransicion;
 import com.abyssdev.entertheabyss.logica.ManejoEntradas;
-import com.abyssdev.entertheabyss.personajes.Accion;
+import com.abyssdev.entertheabyss.network.ClientThread;
 import com.abyssdev.entertheabyss.personajes.Boss;
 import com.abyssdev.entertheabyss.personajes.Enemigo;
 import com.abyssdev.entertheabyss.personajes.Jugador;
 import com.abyssdev.entertheabyss.ui.Hud;
+import com.abyssdev.entertheabyss.ui.Sonidos;
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.*;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.FitViewport;
-import com.badlogic.gdx.utils.viewport.ScreenViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
-import com.abyssdev.entertheabyss.ui.Sonidos;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 
-public class PantallaJuego extends Pantalla {
+public class PantallaJuego extends Pantalla implements GameController {
 
     private OrthographicCamera camara;
     private Viewport viewport;
-    private Jugador jugador;
+
+    // 🎮 Mapa de jugadores (para multijugador)
+    private HashMap<Integer, Jugador> jugadores = new HashMap<>();
+    private Jugador jugadorLocal; // El jugador de este cliente
+    private int miNumeroJugador = -1;
+
     private Mapa mapaActual;
     private Sala salaActual;
     private ManejoEntradas inputProcessor;
@@ -47,6 +54,15 @@ public class PantallaJuego extends Pantalla {
     private Hud hud;
     private boolean yaInicializado = false;
 
+    // 🌐 RED
+    private ClientThread clientThread;
+    private boolean juegoIniciado = false;
+    private boolean conectado = false;
+
+    // UI
+    private BitmapFont font;
+    private String mensajeEspera = "Esperando al otro jugador...";
+
     public PantallaJuego(Game juego, SpriteBatch batch) {
         super(juego, batch);
     }
@@ -54,21 +70,45 @@ public class PantallaJuego extends Pantalla {
     @Override
     public void show() {
         if (!yaInicializado) {
-            jugador = new Jugador();
+            // Inicializar jugador local (todavía no sabemos su número)
+            jugadorLocal = new Jugador();
+
+            // Inicializar mapa
             mapaActual = new Mapa("mazmorra1");
-            mapaActual.agregarSala(new Sala("sala1", "maps/mapa1_sala1.tmx",5));
-            mapaActual.agregarSala(new Sala("sala2", "maps/mapa1_sala2.tmx",1));
-            mapaActual.agregarSala(new Sala("sala5", "maps/mapa2_posible.tmx",15));
-            mapaActual.agregarSala(new Sala("sala4", "maps/mapa1_sala4.tmx",1));
-            mapaActual.agregarSala(new Sala("sala3", "maps/mapa1_sala5.tmx",1));
+            mapaActual.agregarSala(new Sala("sala1", "maps/mapa1_sala1.tmx", 5));
+            mapaActual.agregarSala(new Sala("sala2", "maps/mapa1_sala2.tmx", 1));
+            mapaActual.agregarSala(new Sala("sala5", "maps/mapa2_posible.tmx", 15));
+            mapaActual.agregarSala(new Sala("sala4", "maps/mapa1_sala4.tmx", 1));
+            mapaActual.agregarSala(new Sala("sala3", "maps/mapa1_sala5.tmx", 1));
 
             camara = new OrthographicCamera();
             viewport = new FitViewport(32, 32 * (9f / 16f), camara);
             texturaFade = generarTextura();
             cambiarSala("sala1");
-            hud = new Hud(jugador, viewport);
-            inputProcessor = new ManejoEntradas(jugador);
+            hud = new Hud(jugadorLocal, viewport);
+            inputProcessor = new ManejoEntradas(jugadorLocal);
+
+            // Font para mensajes
+            font = new BitmapFont();
+            font.getData().setScale(2f);
+            font.setColor(Color.WHITE);
+
+            // 🌐 Conectar al servidor
+            clientThread = new ClientThread(this);
+            clientThread.start();
+
+            // ⚠️ Dar tiempo al servidor para estar listo
+            try {
+                Thread.sleep(500); // Esperar 500ms
+            } catch (InterruptedException e) {
+                e.printStackTrace();
+            }
+
+            clientThread.sendMessage("Connect");
+
             yaInicializado = true;
+
+            System.out.println("🎮 Cliente iniciado. Conectando al servidor...");
         } else {
             actualizarCamara();
         }
@@ -98,13 +138,13 @@ public class PantallaJuego extends Pantalla {
                     }
 
                     if (spawn != null) {
-                        jugador.setX(spawn.x);
-                        jugador.setY(spawn.y);
+                        jugadorLocal.setX(spawn.x);
+                        jugadorLocal.setY(spawn.y);
                     } else {
                         if (!salaDestino.getSpawnPoints().isEmpty()) {
                             SpawnPoint fallback = salaDestino.getSpawnPoints().first();
-                            jugador.setX(fallback.x);
-                            jugador.setY(fallback.y);
+                            jugadorLocal.setX(fallback.x);
+                            jugadorLocal.setY(fallback.y);
                         } else {
                             centrarJugadorEnSala();
                         }
@@ -121,14 +161,14 @@ public class PantallaJuego extends Pantalla {
                 }
             }
             if (defaultSpawn != null) {
-                jugador.setX(defaultSpawn.x);
-                jugador.setY(defaultSpawn.y);
+                jugadorLocal.setX(defaultSpawn.x);
+                jugadorLocal.setY(defaultSpawn.y);
             } else {
                 centrarJugadorEnSala();
             }
         }
 
-        camara.position.set(jugador.getX(), jugador.getY(), 0);
+        camara.position.set(jugadorLocal.getX(), jugadorLocal.getY(), 0);
         camara.update();
         salaActual.getRenderer().setView(camara);
 
@@ -140,18 +180,18 @@ public class PantallaJuego extends Pantalla {
     private void centrarJugadorEnSala() {
         float centroX = salaActual.getAnchoMundo() / 2f;
         float centroY = salaActual.getAltoMundo() / 2f;
-        jugador.setX(centroX);
-        jugador.setY(centroY);
+        jugadorLocal.setX(centroX);
+        jugadorLocal.setY(centroY);
     }
 
     private void verificarTransiciones() {
         if (enTransicion) return;
 
         Rectangle hitboxJugador = new Rectangle(
-            jugador.getX() + jugador.getAncho() / 4f,
-            jugador.getY(),
-            jugador.getAncho() / 2f,
-            jugador.getAlto()
+            jugadorLocal.getX() + jugadorLocal.getAncho() / 4f,
+            jugadorLocal.getY(),
+            jugadorLocal.getAncho() / 2f,
+            jugadorLocal.getAlto()
         );
 
         for (ZonaTransicion zona : salaActual.getZonasTransicion()) {
@@ -168,6 +208,9 @@ public class PantallaJuego extends Pantalla {
                     faseSubida = true;
                     salaDestinoId = destinoId;
                     fadeAlpha = 0f;
+
+                    // 🌐 Notificar cambio de sala
+                    clientThread.sendMessage("ChangeRoom:" + destinoId);
                     break;
                 }
             }
@@ -179,69 +222,66 @@ public class PantallaJuego extends Pantalla {
         Gdx.gl.glClearColor(0, 0, 0, 1);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
 
+        // Pantalla de espera antes de conectar
+        if (!conectado || !juegoIniciado) {
+            batch.begin();
+            font.draw(batch, mensajeEspera,
+                Gdx.graphics.getWidth() / 2f - 200,
+                Gdx.graphics.getHeight() / 2f);
+
+            font.draw(batch, "Presiona ESC para volver al menú",
+                Gdx.graphics.getWidth() / 2f - 250,
+                Gdx.graphics.getHeight() / 2f - 50);
+            batch.end();
+
+            if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) {
+                clientThread.terminate();
+                juego.setScreen(new MenuInicio(juego, batch));
+            }
+            return;
+        }
+
         salaActual.getRenderer().setView(camara);
         salaActual.getRenderer().render();
 
+        // ⚠️ IMPORTANTE: En el cliente, los enemigos se manejan por el servidor
+        // Solo los dibujamos, no actualizamos su lógica
         ArrayList<Enemigo> enemigos = salaActual.getEnemigos();
+
+        // Verificar colisiones con enemigos (solo visual en cliente)
         if (enemigos != null) {
             for (int i = enemigos.size() - 1; i >= 0; i--) {
                 Enemigo enemigo = enemigos.get(i);
-                if (enemigo.debeEliminarse()) {
-                    jugador.modificarMonedas(10);
-                    System.out.println("✅ Enemigo eliminado. Jugador recibe 10 monedas.");
-                    enemigos.remove(i);
-                    continue;
-                }
 
-                if (enemigo.actualizar(delta, jugador.getPosicion(), salaActual.getColisiones(), enemigos)) {
-                    jugador.recibirDanio(enemigo.getDanio());
-                    if (jugador.getVida() <= 0) {
-                        juego.setScreen(new PantallaGameOver(juego,batch));
-                        return;
-                    }
-                }
-            }
+                // Si el jugador local ataca y golpea al enemigo
+                if (jugadorLocal.getHitboxAtaque().getWidth() > 0) {
+                    if (!enemigo.debeEliminarse() && jugadorLocal.getHitboxAtaque().overlaps(enemigo.getRectangulo())) {
+                        enemigo.recibirDanio(jugadorLocal.getDanio());
 
-            if (jugador.getHitboxAtaque().getWidth() > 0) {
-                for (int i = enemigos.size() - 1; i >= 0; i--) {
-                    Enemigo enemigo = enemigos.get(i);
-                    if (!enemigo.debeEliminarse() && jugador.getHitboxAtaque().overlaps(enemigo.getRectangulo())) {
-                        enemigo.recibirDanio(jugador.getDanio());
+                        // Si el enemigo muere, notificar al servidor
+                        if (enemigo.debeEliminarse()) {
+                            clientThread.sendMessage("EnemyKilled:" + i);
+                        }
                     }
                 }
             }
         }
+
+        // Boss logic
         if (salaActual.getId().equalsIgnoreCase("sala5")) {
-            if (salaActual.getBoss() == null) {
-                salaActual.generarBoss();
-            }
             Boss boss = salaActual.getBoss();
             if (boss != null && !boss.debeEliminarse()) {
-                // Actualizar el Boss
-                if (boss.actualizar(delta, jugador.getPosicion(), salaActual.getColisiones(), enemigos != null ? enemigos : new ArrayList<>())) {
-                    jugador.recibirDanio(boss.getDanio());
-                    if (jugador.getVida() <= 0) {
-                        juego.setScreen(new PantallaGameOver(juego, batch));
-                        return;
+                // Si el jugador local ataca al boss
+                if (jugadorLocal.getHitboxAtaque().getWidth() > 0) {
+                    if (jugadorLocal.getHitboxAtaque().overlaps(boss.getRectangulo())) {
+                        boss.recibirDanio(jugadorLocal.getDanio());
+
+                        // Si el boss muere, notificar al servidor
+                        if (boss.debeEliminarse()) {
+                            clientThread.sendMessage("BossKilled");
+                        }
                     }
                 }
-
-                // Comprobar ataque del jugador al Boss
-                if (jugador.getHitboxAtaque().getWidth() > 0) {
-                    if (jugador.getHitboxAtaque().overlaps(boss.getRectangulo())) {
-                        boss.recibirDanio(jugador.getDanio());
-                    }
-                }
-            }
-
-            // ✅ Verificación de victoria: MOVIDA FUERA del if (!boss.debeEliminarse())
-            if (boss != null && boss.debeEliminarse() &&
-                (enemigos == null || enemigos.isEmpty())) {
-                jugador.modificarMonedas(50);
-                Sonidos.detenerTodaMusica();
-                System.out.println("✅ ¡JEFE DERROTADO! Jugador recibe 50 monedas.");
-                juego.setScreen(new PantallaWin(juego, batch));
-                return; // Evita más procesamiento innecesario
             }
         }
 
@@ -252,8 +292,22 @@ public class PantallaJuego extends Pantalla {
             e.printStackTrace();
         }
 
+        // Actualizar jugador local
+        float antesX = jugadorLocal.getX();
+        float antesY = jugadorLocal.getY();
 
-        jugador.update(delta, salaActual.getColisiones());
+        jugadorLocal.update(delta, salaActual.getColisiones());
+
+        // Si el jugador se movió, enviar posición al servidor
+        if (antesX != jugadorLocal.getX() || antesY != jugadorLocal.getY()) {
+            clientThread.sendMessage("Move:" + jugadorLocal.getX() + ":" + jugadorLocal.getY());
+        }
+
+        // Si el jugador atacó, notificar al servidor
+        if (jugadorLocal.getHitboxAtaque().getWidth() > 0) {
+            clientThread.sendMessage("Attack");
+        }
+
         verificarProximidadOgrini();
         verificarTransiciones();
 
@@ -274,35 +328,35 @@ public class PantallaJuego extends Pantalla {
                 }
             }
         }
+
         if (jugadorCercaDeOgrini && Gdx.input.isKeyJustPressed(Input.Keys.T)) {
-            Sonidos.pausarMusicaJuego(); // Pausar música del juego
-            juego.setScreen(new PantallaTienda(juego, batch, jugador,this));
+            Sonidos.pausarMusicaJuego();
+            juego.setScreen(new PantallaTienda(juego, batch, jugadorLocal, this));
         }
 
         actualizarCamara();
 
         batch.setProjectionMatrix(camara.combined);
         batch.begin();
-        for (Enemigo enemigo : salaActual.getEnemigos()) {
-            enemigo.renderizar(batch);
+
+        // Dibujar enemigos
+        if (enemigos != null) {
+            for (Enemigo enemigo : enemigos) {
+                enemigo.renderizar(batch);
+            }
         }
-       Boss boss = salaActual.getBoss();
+
+        // Dibujar boss
+        Boss boss = salaActual.getBoss();
         if (boss != null) {
             boss.renderizar(batch);
         }
-        jugador.dibujar(batch);
-        //aca se puede elegir si mostrar un mensaje de tienda para el jugador
-        //otra idea es agregar un tutorial para que el jugador lea y sepa que
-        //cuando se acerca a ogrini puede comprar
-//        if (jugadorCercaDeOgrini) {
-//            // Dibujar texto indicador sobre el jugador
-//            com.badlogic.gdx.graphics.g2d.BitmapFont font = new com.badlogic.gdx.graphics.g2d.BitmapFont();
-//            font.getData().setScale(0.05f);
-//            font.setColor(com.badlogic.gdx.graphics.Color.YELLOW);
-//            font.draw(batch, "Presiona [T] para abrir tienda",
-//                jugador.getX() - 2f, jugador.getY() + jugador.getAlto() + 1f);
-//            font.dispose();
-//        }
+
+        // Dibujar todos los jugadores
+        for (Jugador jugador : jugadores.values()) {
+            jugador.dibujar(batch);
+        }
+
         batch.end();
 
         if (hud != null) {
@@ -320,61 +374,42 @@ public class PantallaJuego extends Pantalla {
 
         if (!enTransicion) {
             if (Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) {
-                juego.setScreen(new PantallaPausa(juego,batch, this));
+                juego.setScreen(new PantallaPausa(juego, batch, this));
             }
             if (Gdx.input.isKeyJustPressed(Input.Keys.TAB)) {
                 Sonidos.pausarMusicaJuego();
-                // ✅ Ahora se obtienen las habilidades del jugador
-                juego.setScreen(new PantallaArbolHabilidades(juego, batch, this, jugador, jugador.getHabilidades()));
+                juego.setScreen(new PantallaArbolHabilidades(juego, batch, this, jugadorLocal, jugadorLocal.getHabilidades()));
             }
         }
-
-
     }
+
     private void verificarProximidadOgrini() {
         jugadorCercaDeOgrini = false;
+        if (salaActual == null || salaActual.getMapa() == null) return;
 
-        // Obtener los objetos de la capa de colisiones del mapa
-        if (salaActual == null || salaActual.getMapa() == null) {
-            return;
-        }
-
-        // Buscar la capa de objetos (en tu caso se llama "colisiones")
         com.badlogic.gdx.maps.MapLayer capaObjetos = salaActual.getMapa().getLayers().get("colisiones");
+        if (capaObjetos == null) return;
 
-        if (capaObjetos == null) {
-            return;
-        }
-
-        // Revisar todos los objetos de la capa
         com.badlogic.gdx.maps.MapObjects objetos = capaObjetos.getObjects();
-
         for (com.badlogic.gdx.maps.MapObject objeto : objetos) {
-            // Solo procesar RectangleMapObject
-            if (!(objeto instanceof com.badlogic.gdx.maps.objects.RectangleMapObject)) {
-                continue;
-            }
+            if (!(objeto instanceof com.badlogic.gdx.maps.objects.RectangleMapObject)) continue;
 
-            // Verificar si tiene las propiedades "nombre" y "tipo"
             String nombre = objeto.getProperties().get("nombre", String.class);
             String tipo = objeto.getProperties().get("tipo", String.class);
 
             if (nombre != null && nombre.equalsIgnoreCase("ogrini") &&
                 tipo != null && tipo.equalsIgnoreCase("tienda")) {
 
-                // Obtener el rectángulo y su posición
                 com.badlogic.gdx.maps.objects.RectangleMapObject rectObj =
                     (com.badlogic.gdx.maps.objects.RectangleMapObject) objeto;
                 com.badlogic.gdx.math.Rectangle rect = rectObj.getRectangle();
 
-                // Convertir a coordenadas del mundo (dividir por TILE_SIZE)
-                float objX = (rect.x + rect.width / 2f) / 16f;  // Centro del rectángulo
-                float objY = (rect.y + rect.height / 2f) / 16f; // Centro del rectángulo
+                float objX = (rect.x + rect.width / 2f) / 16f;
+                float objY = (rect.y + rect.height / 2f) / 16f;
 
-                // Calcular distancia entre jugador y centro de Ogrini
                 float distancia = (float) Math.sqrt(
-                    Math.pow(jugador.getX() - objX, 2) +
-                        Math.pow(jugador.getY() - objY, 2)
+                    Math.pow(jugadorLocal.getX() - objX, 2) +
+                        Math.pow(jugadorLocal.getY() - objY, 2)
                 );
 
                 if (distancia <= DISTANCIA_INTERACCION) {
@@ -389,8 +424,8 @@ public class PantallaJuego extends Pantalla {
         float halfWidth = camara.viewportWidth / 2f;
         float halfHeight = camara.viewportHeight / 2f;
 
-        float x = jugador.getX();
-        float y = jugador.getY();
+        float x = jugadorLocal.getX();
+        float y = jugadorLocal.getY();
 
         float limiteIzquierdo = halfWidth;
         float limiteDerecho = Math.max(limiteIzquierdo, salaActual.getAnchoMundo() - halfWidth);
@@ -413,6 +448,117 @@ public class PantallaJuego extends Pantalla {
         return textura;
     }
 
+    // ========================================
+    // 🎮 IMPLEMENTACIÓN DE GameController
+    // ========================================
+
+    @Override
+    public void connect(int numPlayer) {
+        System.out.println("✅ Conectado como jugador " + numPlayer);
+        this.miNumeroJugador = numPlayer;
+        this.conectado = true;
+        this.mensajeEspera = "Esperando al jugador " + (numPlayer == 1 ? "2" : "1") + "...";
+
+        // Agregar mi jugador al mapa de jugadores
+        jugadores.put(numPlayer, jugadorLocal);
+    }
+
+    @Override
+    public void start() {
+        System.out.println("🎮 ¡Juego iniciado!");
+        this.juegoIniciado = true;
+
+        // Crear el otro jugador
+        int otroJugador = (miNumeroJugador == 1) ? 2 : 1;
+        Jugador jugador2 = new Jugador();
+        jugador2.setX(jugadorLocal.getX() + 2);
+        jugador2.setY(jugadorLocal.getY());
+        jugadores.put(otroJugador, jugador2);
+    }
+
+    @Override
+    public void updatePlayerPosition(int numPlayer, float x, float y) {
+        // No actualizar mi propia posición
+        if (numPlayer == miNumeroJugador) return;
+
+        Jugador jugador = jugadores.get(numPlayer);
+        if (jugador != null) {
+            jugador.setX(x);
+            jugador.setY(y);
+        }
+    }
+
+    @Override
+    public void updateEnemyDead(int enemyId) {
+        System.out.println("💀 Enemigo " + enemyId + " eliminado");
+        ArrayList<Enemigo> enemigos = salaActual.getEnemigos();
+        if (enemigos != null && enemyId < enemigos.size()) {
+            enemigos.remove(enemyId);
+        }
+    }
+
+    @Override
+    public void updateBossDead() {
+        System.out.println("👑 Boss eliminado");
+        Boss boss = salaActual.getBoss();
+        if (boss != null) {
+            boss.setVida(0);
+        }
+    }
+
+    @Override
+    public void updateCoins(int numPlayer, int coins) {
+        Jugador jugador = jugadores.get(numPlayer);
+        if (jugador != null) {
+            jugador.setMonedas(coins);
+            System.out.println("💰 Jugador " + numPlayer + " ahora tiene " + coins + " monedas");
+        }
+    }
+
+    @Override
+    public void updateHealth(int numPlayer, int health) {
+        Jugador jugador = jugadores.get(numPlayer);
+        if (jugador != null) {
+            jugador.setVida(health);
+            System.out.println("❤️ Jugador " + numPlayer + " ahora tiene " + health + " de vida");
+        }
+    }
+
+    @Override
+    public void updateRoomChange(String roomId) {
+        System.out.println("🚪 Cambiando a sala: " + roomId);
+        cambiarSala(roomId);
+    }
+
+    @Override
+    public void playerAttack(int numPlayer) {
+        System.out.println("⚔️ Jugador " + numPlayer + " atacó");
+        // Aquí podrías reproducir una animación de ataque del otro jugador
+    }
+
+    @Override
+    public void endGame(int winner) {
+        System.out.println("🏆 Jugador " + winner + " ganó el juego");
+        Sonidos.detenerTodaMusica();
+
+        if (winner == miNumeroJugador) {
+            juego.setScreen(new PantallaWin(juego, batch));
+        } else {
+            juego.setScreen(new PantallaGameOver(juego, batch));
+        }
+    }
+
+    @Override
+    public void backToMenu() {
+        System.out.println("🔙 Volviendo al menú");
+        clientThread.terminate();
+        juego.setScreen(new MenuInicio(juego, batch));
+    }
+
+    // ========================================
+    // 🧹 LIMPIEZA
+    // ========================================
+
     @Override
     public void resize(int width, int height) {
         viewport.update(width, height, true);
@@ -425,17 +571,23 @@ public class PantallaJuego extends Pantalla {
 
     @Override
     public void dispose() {
+        if (clientThread != null) {
+            clientThread.terminate();
+        }
         if (mapaActual != null) {
             mapaActual.dispose();
         }
         if (hud != null) {
             hud.dispose();
         }
-        if (jugador != null) {
-            jugador.dispose(); // ✅ Esto ahora libera también las texturas de habilidades
+        for (Jugador jugador : jugadores.values()) {
+            jugador.dispose();
         }
         if (texturaFade != null) {
             texturaFade.dispose();
+        }
+        if (font != null) {
+            font.dispose();
         }
     }
 }

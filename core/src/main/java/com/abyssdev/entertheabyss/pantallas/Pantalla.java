@@ -1,6 +1,7 @@
 package com.abyssdev.entertheabyss.pantallas;
 
 import com.abyssdev.entertheabyss.EnterTheAbyssPrincipal;
+import com.abyssdev.entertheabyss.interfaces.GameController;
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.ScreenAdapter;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
@@ -14,4 +15,5 @@ public class Pantalla extends ScreenAdapter {
         this.batch = batch;
     }
     //algo de tipo game para tener juego.setscreen
+
 }
